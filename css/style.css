@@ -248,3 +248,65 @@ input:focus, textarea:focus, select:focus {
 .toast-leave {
     animation: fadeOut 0.25s ease-in forwards;
 }
+
+/* 持久性異常／漏檔提示面板（避免 3 秒 Toast 消失漏看） */
+.alert-panel {
+    margin-top: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    border: var(--game-outline-sm);
+    border-radius: 10px;
+    box-shadow: var(--game-shadow-badge);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    text-align: left;
+}
+.alert-panel-warn {
+    background: #FEF3C7;
+    color: #78350F;
+}
+.alert-panel-error {
+    background: #FEE2E2;
+    color: #7F1D1D;
+}
+.alert-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 900;
+    margin-bottom: 0.35rem;
+}
+.alert-panel-summary {
+    font-weight: 800;
+    margin-bottom: 0.35rem;
+}
+.alert-panel-list {
+    margin: 0;
+    padding-left: 1.15rem;
+    max-height: 140px;
+    overflow-y: auto;
+    font-weight: 700;
+    word-break: break-all;
+}
+.alert-panel-list li {
+    margin-bottom: 0.2rem;
+}
+.alert-panel-close {
+    background: #FFFFFF;
+    color: #1E293B;
+    border: 1.5px solid #1E293B;
+    border-radius: 6px;
+    padding: 0.1rem 0.5rem;
+    font-size: 0.72rem;
+    font-weight: 900;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.alert-panel-close:hover {
+    background: #F1F5F9;
+}
+#loading-detail {
+    max-width: 85vw;
+    text-align: center;
+    word-break: break-all;
+}

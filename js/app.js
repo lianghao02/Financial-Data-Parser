@@ -1,9 +1,12 @@
 const app = (function () {
     // 私有變數
     let dropZone, fileInput, fileListEl, convertBtn, loadingOverlay;
+    let loadingTitleEl, loadingDetailEl, importWarningPanel, convertReportPanel;
     let settingCellType, settingStripCurrency, settingSheetPrefix, settingThemeColor, themeColorLabel, settingCustomFilename;
     let clearAllBtn, fileListTitle;
     let filesToProcess = [];
+    let skippedImportEntries = [];
+    let lastConvertTotal = 0;
 
     // 配置 (預設值由 HTML 結構決定，此處為狀態同步)
     const CONFIG = {
@@ -71,6 +74,10 @@ const app = (function () {
         fileListEl = document.getElementById("file-list");
         convertBtn = document.getElementById("convert-btn");
         loadingOverlay = document.getElementById("loading-overlay");
+        loadingTitleEl = document.getElementById("loading-title");
+        loadingDetailEl = document.getElementById("loading-detail");
+        importWarningPanel = document.getElementById("import-warning-panel");
+        convertReportPanel = document.getElementById("convert-report-panel");
         clearAllBtn = document.getElementById("clear-all-btn");
         fileListTitle = document.getElementById("file-list-title");
 
@@ -105,6 +112,7 @@ const app = (function () {
             if (e.dataTransfer.items) {
                 try {
                     loadingOverlay.style.display = 'flex';
+                    updateLoadingStatus("檔案讀取中...", "正在掃描拖曳的檔案與資料夾，請稍候。");
                     if (window.location.protocol === 'file:') {
                         await handleFiles(Array.from(e.dataTransfer.files));
                     } else {
@@ -114,11 +122,12 @@ const app = (function () {
                             .map(item => item.webkitGetAsEntry ? item.webkitGetAsEntry() : (item.getAsEntry ? item.getAsEntry() : null))
                             .filter(entry => entry !== null);
 
-                        const files = await getAllFileEntries(entries);
+                        const scanSkipped = [];
+                        const files = await getAllFileEntries(entries, scanSkipped);
                         if (files.length === 0 && e.dataTransfer.files.length > 0) {
-                            await handleFiles(Array.from(e.dataTransfer.files));
+                            await handleFiles(Array.from(e.dataTransfer.files), scanSkipped);
                         } else {
-                            await handleFiles(files);
+                            await handleFiles(files, scanSkipped);
                         }
                     }
                 } catch (err) {
@@ -143,9 +152,74 @@ const app = (function () {
         
         clearAllBtn.addEventListener("click", () => {
             filesToProcess = [];
+            clearImportWarnings();
+            clearConvertReport();
             updateFileList();
             updateConvertBtn();
         });
+    }
+
+    function updateLoadingStatus(title, detail) {
+        if (loadingTitleEl && title !== undefined) loadingTitleEl.textContent = title;
+        if (loadingDetailEl && detail !== undefined) loadingDetailEl.textContent = detail;
+    }
+
+    function clearImportWarnings() {
+        skippedImportEntries = [];
+        if (importWarningPanel) {
+            importWarningPanel.innerHTML = "";
+            importWarningPanel.classList.add("hidden");
+        }
+    }
+
+    function renderImportWarnings() {
+        if (!importWarningPanel) return;
+        if (skippedImportEntries.length === 0) {
+            importWarningPanel.innerHTML = "";
+            importWarningPanel.classList.add("hidden");
+            return;
+        }
+        const listHtml = skippedImportEntries.map((item) =>
+            `<li><strong>${escapeHtml(item.name)}</strong>：${escapeHtml(item.reason)}</li>`
+        ).join("");
+        importWarningPanel.innerHTML = `
+            <div class="alert-panel-header">
+                <span>⚠️ 匯入漏檔警告：共 ${skippedImportEntries.length} 個項目讀取或解壓失敗（已略過）</span>
+                <button type="button" id="close-import-warning-btn" class="alert-panel-close">關閉</button>
+            </div>
+            <ul class="alert-panel-list">${listHtml}</ul>
+        `;
+        importWarningPanel.classList.remove("hidden");
+        const closeBtn = document.getElementById("close-import-warning-btn");
+        if (closeBtn) closeBtn.addEventListener("click", clearImportWarnings);
+    }
+
+    function clearConvertReport() {
+        if (convertReportPanel) {
+            convertReportPanel.innerHTML = "";
+            convertReportPanel.classList.add("hidden");
+        }
+    }
+
+    function renderConvertFailureReport(total, succeeded, errors) {
+        if (!convertReportPanel) return;
+        if (!errors || errors.length === 0) {
+            clearConvertReport();
+            return;
+        }
+        const failed = errors.length;
+        const listHtml = errors.map((msg) => `<li>${escapeHtml(msg)}</li>`).join("");
+        convertReportPanel.innerHTML = `
+            <div class="alert-panel-header">
+                <span>❌ 轉檔異常明細（共 ${failed} 筆失敗，請核對漏檔）</span>
+                <button type="button" id="close-convert-report-btn" class="alert-panel-close">關閉</button>
+            </div>
+            <div class="alert-panel-summary">總處理數：${total} ｜ 成功：${succeeded} ｜ 失敗：${failed}</div>
+            <ul class="alert-panel-list">${listHtml}</ul>
+        `;
+        convertReportPanel.classList.remove("hidden");
+        const closeBtn = document.getElementById("close-convert-report-btn");
+        if (closeBtn) closeBtn.addEventListener("click", clearConvertReport);
     }
 
     function setupSettingsListeners() {
@@ -162,11 +236,16 @@ const app = (function () {
         settingCustomFilename.addEventListener("input", (e) => CONFIG.customFilename = e.target.value.trim());
     }
 
-    async function scanFiles(entry) {
+    async function scanFiles(entry, skippedList = []) {
         return new Promise((resolve) => {
+            const entryName = (entry && (entry.fullPath || entry.name)) || '未知項目';
             if (entry.isFile) {
                 entry.file((file) => resolve([file]), (err) => {
-                    console.warn("⚠️ 讀取實體檔案失敗:", err);
+                    console.warn("⚠️ 讀取實體檔案失敗:", entryName, err);
+                    skippedList.push({
+                        name: entryName,
+                        reason: "讀取實體檔案失敗：" + (err && err.message ? err.message : String(err || "未知錯誤"))
+                    });
                     resolve([]);
                 });
             } else if (entry.isDirectory) {
@@ -176,7 +255,7 @@ const app = (function () {
                     dirReader.readEntries(async (entries) => {
                         if (entries.length > 0) {
                             for (let i = 0; i < entries.length; i++) {
-                                const subFiles = await scanFiles(entries[i]);
+                                const subFiles = await scanFiles(entries[i], skippedList);
                                 allEntries.push(...subFiles);
                             }
                             readNext();
@@ -184,7 +263,11 @@ const app = (function () {
                             resolve(allEntries);
                         }
                     }, (err) => {
-                        console.warn("⚠️ 讀取資料夾失敗:", err);
+                        console.warn("⚠️ 讀取資料夾失敗:", entryName, err);
+                        skippedList.push({
+                            name: entryName,
+                            reason: "讀取資料夾失敗：" + (err && err.message ? err.message : String(err || "未知錯誤"))
+                        });
                         resolve(allEntries);
                     });
                 }
@@ -195,16 +278,17 @@ const app = (function () {
         });
     }
 
-    async function getAllFileEntries(entries) {
+    async function getAllFileEntries(entries, skippedList = []) {
         let allFiles = [];
         for (const entry of entries) {
-            const files = await scanFiles(entry);
+            const files = await scanFiles(entry, skippedList);
             allFiles.push(...files);
         }
         return allFiles;
     }
 
-    async function handleFiles(files) {
+    async function handleFiles(files, preSkipped = []) {
+        const batchSkipped = Array.isArray(preSkipped) ? preSkipped.slice() : [];
         let hasZip = false;
         for (let file of files) {
             if (file.name.toLowerCase().endsWith('.zip')) {
@@ -215,6 +299,7 @@ const app = (function () {
 
         if (hasZip) {
             loadingOverlay.style.display = 'flex';
+            updateLoadingStatus("ZIP 解壓處理中...", "正在解壓並檢查壓縮檔內容，請稍候。");
             await new Promise(resolve => setTimeout(resolve, 50));
         }
 
@@ -236,12 +321,24 @@ const app = (function () {
                     }
                     filesToProcess.push(file);
                 } else if (ext === 'zip') {
-                    await processZipFile(file, { entries: 0, uncompressedBytes: 0 });
+                    const zipState = { entries: 0, uncompressedBytes: 0, skipped: [], zipName: file.name };
+                    await processZipFile(file, zipState);
+                    if (zipState.skipped.length > 0) {
+                        batchSkipped.push(...zipState.skipped);
+                    }
                 }
             } catch (err) {
                 console.warn(`⚠️ 處理檔案 ${file.name} 時發生錯誤:`, err);
-                showToast(`處理檔案 ${file.name} 時發生錯誤：${err.message}`, "error");
+                const errMsg = err && err.message ? err.message : String(err || "未知錯誤");
+                batchSkipped.push({ name: file.name, reason: `處理失敗：${errMsg}` });
+                showToast(`處理檔案 ${file.name} 時發生錯誤：${errMsg}`, "error");
             }
+        }
+
+        if (batchSkipped.length > 0) {
+            skippedImportEntries.push(...batchSkipped);
+            renderImportWarnings();
+            showToast(`⚠️ 有 ${batchSkipped.length} 個檔案或資料夾讀取／解壓失敗已略過，請檢視清單下方警告明細。`, "error");
         }
 
         if (hasZip) loadingOverlay.style.display = 'none';
@@ -315,6 +412,13 @@ const app = (function () {
                 } catch (innerErr) {
                     console.warn(`⚠️ 解析 ZIP 內檔案 [${filename}] 時發生錯誤:`, innerErr);
                     if (innerErr.code === 'ZIP_LIMIT') throw innerErr;
+                    if (state && Array.isArray(state.skipped)) {
+                        const label = state.zipName ? `${state.zipName} → ${filename}` : filename;
+                        state.skipped.push({
+                            name: label,
+                            reason: "ZIP 內單檔解壓異常：" + (innerErr && innerErr.message ? innerErr.message : String(innerErr || "未知錯誤"))
+                        });
+                    }
                 }
             }
         } catch (err) {
@@ -735,7 +839,15 @@ const app = (function () {
 
     async function processIndividual(files, config) {
         const errors = [];
+        let succeeded = 0;
         for (let i = 0; i < files.length; i++) {
+            self.postMessage({
+                type: 'progress',
+                current: i + 1,
+                total: files.length,
+                filename: files[i].name,
+                stage: '個別轉檔'
+            });
             try {
                 const file = files[i];
                 const sheets = await parseData(file, true);
@@ -766,11 +878,12 @@ const app = (function () {
                 
                 let u8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
                 self.postMessage({ type: 'download', filename: outName, data: u8 });
+                succeeded++;
             } catch (err) {
                 errors.push("產出檔案 " + files[i].name + " 時發生錯誤: " + err.message);
             }
         }
-        return errors;
+        return { errors: errors, total: files.length, succeeded: succeeded };
     }
 
     async function processMergedSheets(files, config) {
@@ -781,6 +894,9 @@ const app = (function () {
         const allFileData = [];
         const errors = [];
         files = await expandWorksheets(files, errors);
+        const expandErrorCount = errors.length;
+        const totalUnits = files.length + expandErrorCount;
+        let succeeded = 0;
         
         const bankCodes = {
             "004": "台銀", "005": "土銀", "006": "合庫", "007": "一銀", "008": "華南",
@@ -800,6 +916,13 @@ const app = (function () {
         }
 
         for (let i = 0; i < files.length; i++) {
+            self.postMessage({
+                type: 'progress',
+                current: i + 1,
+                total: files.length,
+                filename: files[i].name,
+                stage: '智慧歸戶・預掃描'
+            });
             try {
                 const file = files[i];
                 const rows = await parseData(file);
@@ -835,6 +958,13 @@ const app = (function () {
         }
 
         for (let i = 0; i < allFileData.length; i++) {
+            self.postMessage({
+                type: 'progress',
+                current: i + 1,
+                total: allFileData.length,
+                filename: allFileData[i].file.name,
+                stage: '智慧歸戶・建立分頁'
+            });
             try {
                 const { cleanedRows, file } = allFileData[i];
                 if (isAccountOpenerData(cleanedRows)) {
@@ -844,6 +974,7 @@ const app = (function () {
                     } else {
                         accountOpenerRows = accountOpenerRows.concat(aligned.rows);
                     }
+                    succeeded++;
                     continue;
                 }
 
@@ -912,8 +1043,10 @@ const app = (function () {
                 const ws = XLSX.utils.aoa_to_sheet(cleanedRows);
                 applyExcelCellFormatting(ws, config);
                 XLSX.utils.book_append_sheet(wb, ws, finalSheetName);
+                succeeded++;
             } catch (err) {
-                errors.push("合併分頁 " + (i + 1) + " 時發生錯誤: " + err.message);
+                const failName = (allFileData[i] && allFileData[i].file && allFileData[i].file.name) || ("第 " + (i + 1) + " 檔");
+                errors.push("合併分頁 [" + failName + "] 時發生錯誤: " + err.message);
             }
         }
 
@@ -929,7 +1062,7 @@ const app = (function () {
             wb.SheetNames = sheetNames;
         }
         saveMergedFile(wb, config);
-        return errors;
+        return { errors: errors, total: totalUnits, succeeded: succeeded };
     }
 
     async function processMergedSingleSheet(files, config) {
@@ -938,12 +1071,25 @@ const app = (function () {
         let firstFileHeader = [];
         const errors = [];
         files = await expandWorksheets(files, errors);
+        const expandErrorCount = errors.length;
+        const totalUnits = files.length + expandErrorCount;
+        let succeeded = 0;
 
         for (let i = 0; i < files.length; i++) {
+            self.postMessage({
+                type: 'progress',
+                current: i + 1,
+                total: files.length,
+                filename: files[i].name,
+                stage: '資料整合'
+            });
             try {
                 const file = files[i];
                 const rows = await parseData(file);
-                if (rows.length === 0) continue;
+                if (rows.length === 0) {
+                    succeeded++;
+                    continue;
+                }
                 let dataRows = [];
                 let headerSkipped = false;
                 if (i === 0) {
@@ -964,8 +1110,10 @@ const app = (function () {
                     ? cleanData([firstFileHeader].concat(dataRows), config).slice(1)
                     : cleanData(dataRows, config);
                 combinedRows = combinedRows.concat(cleanedRows);
+                succeeded++;
             } catch (err) {
-                errors.push("合併單頁 " + (i + 1) + " 時發生錯誤: " + err.message);
+                const failName = (files[i] && files[i].name) || ("第 " + (i + 1) + " 檔");
+                errors.push("合併單頁 [" + failName + "] 時發生錯誤: " + err.message);
             }
         }
 
@@ -975,23 +1123,28 @@ const app = (function () {
             XLSX.utils.book_append_sheet(wb, ws, "合併彙總");
             saveMergedFile(wb, config);
         }
-        return errors;
+        return { errors: errors, total: totalUnits, succeeded: succeeded };
     }
 
     self.onmessage = async function(e) {
         const { files, mode, config } = e.data;
         try {
-            let errors = [];
+            let result = { errors: [], total: files.length, succeeded: 0 };
             if (mode === "individual") {
-                errors = await processIndividual(files, config);
+                result = await processIndividual(files, config);
             } else if (mode === "merged_sheets") {
-                errors = await processMergedSheets(files, config);
+                result = await processMergedSheets(files, config);
             } else if (mode === "merged_single_sheet") {
-                errors = await processMergedSingleSheet(files, config);
+                result = await processMergedSingleSheet(files, config);
             } else {
                 throw new Error('不支援的轉檔模式');
             }
-            self.postMessage({ type: 'done', errors: errors });
+            self.postMessage({
+                type: 'done',
+                errors: result.errors,
+                total: result.total,
+                succeeded: result.succeeded
+            });
         } catch (err) {
             self.postMessage({ type: 'error', error: err.message });
         }
@@ -1021,20 +1174,36 @@ const app = (function () {
                     a.click();
                     a.remove();
                     URL.revokeObjectURL(url);
+                } else if (e.data.type === 'progress') {
+                    const stage = e.data.stage ? `${e.data.stage}：` : '';
+                    updateLoadingStatus(
+                        `轉換處理中（第 ${e.data.current} / ${e.data.total} 檔）`,
+                        `${stage}${e.data.filename || '處理中...'}`
+                    );
                 } else if (e.data.type === 'done') {
-                    if (e.data.errors && e.data.errors.length > 0) {
-                        showToast("轉換完成，但 " + e.data.errors.length + " 個檔案失敗：" + e.data.errors[0], "error");
+                    const errors = Array.isArray(e.data.errors) ? e.data.errors : [];
+                    const total = typeof e.data.total === 'number' ? e.data.total : lastConvertTotal;
+                    const failed = errors.length;
+                    const succeeded = typeof e.data.succeeded === 'number'
+                        ? e.data.succeeded
+                        : Math.max(0, total - failed);
+                    if (failed > 0) {
+                        renderConvertFailureReport(total, succeeded, errors);
+                        showToast(`轉換完成：成功 ${succeeded} 檔，失敗 ${failed} 檔（完整清單已顯示於畫面下方）`, "error");
                     } else {
-                        showToast("轉換完成！", "success");
+                        clearConvertReport();
+                        showToast(`轉換完成！共成功處理 ${succeeded} 檔。`, "success");
                     }
                     finishConvert();
                 } else if (e.data.type === 'error') {
+                    renderConvertFailureReport(lastConvertTotal, 0, [e.data.error || '未知錯誤']);
                     showToast("發生錯誤：" + e.data.error, "error");
                     finishConvert();
                 }
             };
             
             workerInstance.onerror = (err) => {
+                renderConvertFailureReport(lastConvertTotal, 0, [err.message || '背景作業異常']);
                 showToast("背景作業發生錯誤：" + err.message, "error");
                 finishConvert();
             };
@@ -1046,13 +1215,20 @@ const app = (function () {
         convertBtn.disabled = false;
         updateConvertBtn();
         loadingOverlay.style.display = 'none';
+        updateLoadingStatus("轉換處理中...", "正在進行金融資料解析與格式對齊，請稍候。");
     }
 
     async function handleConvert() {
         if (filesToProcess.length === 0) return;
 
         const mode = document.querySelector('input[name="export-mode"]:checked').value;
+        lastConvertTotal = filesToProcess.length;
+        clearConvertReport();
         convertBtn.disabled = true;
+        updateLoadingStatus(
+            `轉換處理中（第 0 / ${filesToProcess.length} 檔）`,
+            `準備解析共 ${filesToProcess.length} 個檔案，請稍候。`
+        );
         loadingOverlay.style.display = 'flex';
         
         try {
