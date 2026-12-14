@@ -1,12 +1,16 @@
 const app = (function () {
     // 私有變數
     let dropZone, fileInput, fileListEl, convertBtn, loadingOverlay;
-    let loadingTitleEl, loadingDetailEl, importWarningPanel, convertReportPanel;
+    let loadingTitleEl, loadingDetailEl, loadingProgressBar, loadingProgressText, cancelConvertBtn;
+    let importWarningPanel, convertReportPanel;
     let settingCellType, settingStripCurrency, settingSheetPrefix, settingThemeColor, themeColorLabel, settingCustomFilename;
+    let sheetPrefixGroup, filenamePreviewEl, cellTypeHintEl, settingsSummaryTextEl;
+    let dropzonePrimaryText, dropzoneCompactText;
     let clearAllBtn, fileListTitle;
     let filesToProcess = [];
     let skippedImportEntries = [];
     let lastConvertTotal = 0;
+    let isConverting = false;
 
     // 配置 (預設值由 HTML 結構決定，此處為狀態同步)
     const CONFIG = {
@@ -76,10 +80,15 @@ const app = (function () {
         loadingOverlay = document.getElementById("loading-overlay");
         loadingTitleEl = document.getElementById("loading-title");
         loadingDetailEl = document.getElementById("loading-detail");
+        loadingProgressBar = document.getElementById("loading-progress-bar");
+        loadingProgressText = document.getElementById("loading-progress-text");
+        cancelConvertBtn = document.getElementById("cancel-convert-btn");
         importWarningPanel = document.getElementById("import-warning-panel");
         convertReportPanel = document.getElementById("convert-report-panel");
         clearAllBtn = document.getElementById("clear-all-btn");
         fileListTitle = document.getElementById("file-list-title");
+        dropzonePrimaryText = document.getElementById("dropzone-primary-text");
+        dropzoneCompactText = document.getElementById("dropzone-compact-text");
 
         settingCellType = document.getElementById("setting-cell-type");
         settingStripCurrency = document.getElementById("setting-strip-currency");
@@ -87,32 +96,114 @@ const app = (function () {
         settingThemeColor = document.getElementById("setting-theme-color");
         themeColorLabel = document.getElementById("theme-color-label");
         settingCustomFilename = document.getElementById("setting-custom-filename");
+        sheetPrefixGroup = document.getElementById("sheet-prefix-group");
+        filenamePreviewEl = document.getElementById("filename-preview");
+        cellTypeHintEl = document.getElementById("cell-type-hint");
+        settingsSummaryTextEl = document.getElementById("settings-summary-text");
 
         setupEventListeners();
         setupSettingsListeners();
+        syncModeUI();
+        syncSettingsSummary();
+        updateConvertBtn();
+    }
+
+    function getSelectedMode() {
+        if (typeof document.querySelector === 'function') {
+            const checked = document.querySelector('input[name="export-mode"]:checked');
+            if (checked && checked.value) return checked.value;
+        }
+        return 'individual';
+    }
+
+    function getTodayRocString() {
+        const now = new Date();
+        const yy = (now.getFullYear() - 1911).toString().padStart(3, '0');
+        const mm = (now.getMonth() + 1).toString().padStart(2, '0');
+        const dd = now.getDate().toString().padStart(2, '0');
+        return `${yy}${mm}${dd}`;
+    }
+
+    function setDragVisual(active) {
+        if (!dropZone) return;
+        dropZone.classList.toggle("is-dragover", active);
+        if (dropzonePrimaryText) {
+            dropzonePrimaryText.textContent = active
+                ? "放開滑鼠，立即加入待轉檔清單"
+                : "把檔案或資料夾拖到這裡，或點此選取";
+        }
+        if (dropzoneCompactText) {
+            dropzoneCompactText.textContent = active
+                ? "放開滑鼠，加入更多檔案"
+                : "點擊或拖曳，繼續加入更多檔案";
+        }
+    }
+
+    function syncModeUI() {
+        const mode = getSelectedMode();
+        if (sheetPrefixGroup) {
+            sheetPrefixGroup.classList.toggle("hidden", mode !== "merged_sheets");
+        }
+        if (filenamePreviewEl) {
+            const custom = CONFIG.customFilename;
+            if (mode === "individual") {
+                filenamePreviewEl.textContent = custom
+                    ? `會依序存成：${custom}_1.xlsx、${custom}_2.xlsx …`
+                    : "留空時會保留原本檔名並存成 .xlsx";
+            } else {
+                const autoName = `${getTodayRocString()}_Merged_Report.xlsx`;
+                filenamePreviewEl.textContent = custom
+                    ? `會合併存成：${custom}.xlsx`
+                    : `留空時會自動命名為：${autoName}`;
+            }
+        }
+        updateConvertBtn();
+    }
+
+    function syncSettingsSummary() {
+        if (cellTypeHintEl) {
+            if (CONFIG.cellType === 'text') {
+                cellTypeHintEl.textContent = "適合銀行帳號、身分證字號，不會吃掉開頭的 0。";
+            } else if (CONFIG.cellType === 'number') {
+                cellTypeHintEl.textContent = "金額會轉成可加總的數字；銀行帳號仍維持文字不失真。";
+            } else {
+                cellTypeHintEl.textContent = "由系統依內容自行判斷文字或數字格式。";
+            }
+        }
+        if (settingsSummaryTextEl) {
+            const typeText = CONFIG.cellType === 'text'
+                ? '不吃掉開頭的 0'
+                : (CONFIG.cellType === 'number' ? '金額轉可計算數字' : '系統自動判斷格式');
+            const currencyText = CONFIG.stripCurrency ? '自動清理金額符號' : '保留原金額符號';
+            const extras = [];
+            if (CONFIG.customFilename) extras.push('自訂檔名');
+            if (CONFIG.sheetPrefix && getSelectedMode() === 'merged_sheets') extras.push('自訂分頁開頭');
+            const isDefault = CONFIG.cellType === 'text' && CONFIG.stripCurrency && extras.length === 0;
+            const prefix = isDefault ? '預設：' : '已調整：';
+            settingsSummaryTextEl.textContent = `${prefix}${typeText}・${currencyText}${extras.length ? '・' + extras.join('・') : ''}`;
+        }
     }
 
     function setupEventListeners() {
         dropZone.addEventListener("dragover", (e) => {
             e.preventDefault();
-            dropZone.classList.add("border-accent", "bg-[#eef2ff]");
-            dropZone.classList.remove("border-gray-200", "bg-[#fafafa]");
+            setDragVisual(true);
         });
 
-        dropZone.addEventListener("dragleave", () => {
-            dropZone.classList.remove("border-accent", "bg-[#eef2ff]");
-            dropZone.classList.add("border-gray-200", "bg-[#fafafa]");
+        dropZone.addEventListener("dragleave", (e) => {
+            if (!e.relatedTarget || (dropZone.contains && !dropZone.contains(e.relatedTarget))) {
+                setDragVisual(false);
+            }
         });
 
         dropZone.addEventListener("drop", async (e) => {
             e.preventDefault();
-            dropZone.classList.remove("border-accent", "bg-[#eef2ff]");
-            dropZone.classList.add("border-gray-200", "bg-[#fafafa]");
-            
+            setDragVisual(false);
+
             if (e.dataTransfer.items) {
                 try {
                     loadingOverlay.style.display = 'flex';
-                    updateLoadingStatus("檔案讀取中...", "正在掃描拖曳的檔案與資料夾，請稍候。");
+                    updateLoadingStatus("正在讀取檔案...", "正在掃描您拖進來的檔案與資料夾，請稍候。", null, false);
                     if (window.location.protocol === 'file:') {
                         await handleFiles(Array.from(e.dataTransfer.files));
                     } else {
@@ -132,7 +223,7 @@ const app = (function () {
                     }
                 } catch (err) {
                     console.error("⚠️ 資料夾掃描發生意外:", err);
-                    showToast("資料夾掃描發生錯誤：" + err.message, "error");
+                    showToast("讀取資料夾時發生錯誤：" + err.message, "error");
                 } finally {
                     loadingOverlay.style.display = 'none';
                 }
@@ -142,6 +233,12 @@ const app = (function () {
         });
 
         dropZone.addEventListener("click", () => fileInput.click());
+        dropZone.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInput.click();
+            }
+        });
 
         fileInput.addEventListener("change", (e) => {
             handleFiles(Array.from(e.target.files));
@@ -149,7 +246,20 @@ const app = (function () {
         });
 
         convertBtn.addEventListener("click", handleConvert);
-        
+
+        if (cancelConvertBtn) {
+            cancelConvertBtn.addEventListener("click", cancelConvert);
+        }
+
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('input[name="export-mode"]').forEach((radio) => {
+                radio.addEventListener("change", () => {
+                    syncModeUI();
+                    syncSettingsSummary();
+                });
+            });
+        }
+
         clearAllBtn.addEventListener("click", () => {
             filesToProcess = [];
             clearImportWarnings();
@@ -159,9 +269,22 @@ const app = (function () {
         });
     }
 
-    function updateLoadingStatus(title, detail) {
+    function updateLoadingStatus(title, detail, progressPercent, showCancel) {
         if (loadingTitleEl && title !== undefined) loadingTitleEl.textContent = title;
         if (loadingDetailEl && detail !== undefined) loadingDetailEl.textContent = detail;
+        if (loadingProgressBar) {
+            if (typeof progressPercent === 'number' && !isNaN(progressPercent)) {
+                const clamped = Math.max(0, Math.min(100, Math.round(progressPercent)));
+                loadingProgressBar.style.width = `${clamped}%`;
+                if (loadingProgressText) loadingProgressText.textContent = `${clamped}%`;
+            } else if (progressPercent === null) {
+                loadingProgressBar.style.width = '30%';
+                if (loadingProgressText) loadingProgressText.textContent = '處理中...';
+            }
+        }
+        if (cancelConvertBtn && typeof showCancel === 'boolean') {
+            cancelConvertBtn.classList.toggle("hidden", !showCancel);
+        }
     }
 
     function clearImportWarnings() {
@@ -184,7 +307,7 @@ const app = (function () {
         ).join("");
         importWarningPanel.innerHTML = `
             <div class="alert-panel-header">
-                <span>⚠️ 匯入漏檔警告：共 ${skippedImportEntries.length} 個項目讀取或解壓失敗（已略過）</span>
+                <span>有 ${skippedImportEntries.length} 個檔案無法讀取（已略過，請檢查）</span>
                 <button type="button" id="close-import-warning-btn" class="alert-panel-close">關閉</button>
             </div>
             <ul class="alert-panel-list">${listHtml}</ul>
@@ -198,7 +321,33 @@ const app = (function () {
         if (convertReportPanel) {
             convertReportPanel.innerHTML = "";
             convertReportPanel.classList.add("hidden");
+            convertReportPanel.classList.remove("alert-panel-success");
+            convertReportPanel.classList.add("alert-panel-error");
         }
+    }
+
+    function renderConvertSuccessReport(total, succeeded, rowCount, outputs) {
+        if (!convertReportPanel) return;
+        const rowsText = typeof rowCount === 'number' && rowCount > 0
+            ? `（共整理約 ${rowCount.toLocaleString('zh-TW')} 筆資料）`
+            : '';
+        let filesSummary = '';
+        if (Array.isArray(outputs) && outputs.length > 0) {
+            const shown = outputs.slice(0, 3).map(escapeHtml).join('、');
+            const more = outputs.length > 3 ? ` 等共 ${outputs.length} 個 Excel 檔` : '';
+            filesSummary = `<div class="text-xs mt-1 font-semibold opacity-90">已下載：${shown}${more}</div>`;
+        }
+        convertReportPanel.classList.remove("alert-panel-error", "hidden");
+        convertReportPanel.classList.add("alert-panel-success");
+        convertReportPanel.innerHTML = `
+            <div class="alert-panel-header">
+                <span>轉檔完成！共處理 ${succeeded} 個檔案${rowsText}，已開始下載。</span>
+                <button type="button" id="close-convert-report-btn" class="alert-panel-close">關閉</button>
+            </div>
+            ${filesSummary}
+        `;
+        const closeBtn = document.getElementById("close-convert-report-btn");
+        if (closeBtn) closeBtn.addEventListener("click", clearConvertReport);
     }
 
     function renderConvertFailureReport(total, succeeded, errors) {
@@ -209,23 +358,32 @@ const app = (function () {
         }
         const failed = errors.length;
         const listHtml = errors.map((msg) => `<li>${escapeHtml(msg)}</li>`).join("");
+        convertReportPanel.classList.remove("alert-panel-success", "hidden");
+        convertReportPanel.classList.add("alert-panel-error");
         convertReportPanel.innerHTML = `
             <div class="alert-panel-header">
-                <span>❌ 轉檔異常明細（共 ${failed} 筆失敗，請核對漏檔）</span>
+                <span>以下 ${failed} 個檔案轉檔失敗（成功 ${succeeded} / 共 ${total} 檔）</span>
                 <button type="button" id="close-convert-report-btn" class="alert-panel-close">關閉</button>
             </div>
-            <div class="alert-panel-summary">總處理數：${total} ｜ 成功：${succeeded} ｜ 失敗：${failed}</div>
             <ul class="alert-panel-list">${listHtml}</ul>
         `;
-        convertReportPanel.classList.remove("hidden");
         const closeBtn = document.getElementById("close-convert-report-btn");
         if (closeBtn) closeBtn.addEventListener("click", clearConvertReport);
     }
 
     function setupSettingsListeners() {
-        settingCellType.addEventListener("change", (e) => CONFIG.cellType = e.target.value);
-        settingStripCurrency.addEventListener("change", (e) => CONFIG.stripCurrency = e.target.checked);
-        settingSheetPrefix.addEventListener("input", (e) => CONFIG.sheetPrefix = e.target.value.trim());
+        settingCellType.addEventListener("change", (e) => {
+            CONFIG.cellType = e.target.value;
+            syncSettingsSummary();
+        });
+        settingStripCurrency.addEventListener("change", (e) => {
+            CONFIG.stripCurrency = e.target.checked;
+            syncSettingsSummary();
+        });
+        settingSheetPrefix.addEventListener("input", (e) => {
+            CONFIG.sheetPrefix = e.target.value.trim();
+            syncSettingsSummary();
+        });
         settingThemeColor.addEventListener("input", (e) => {
             const color = e.target.value;
             themeColorLabel.textContent = color;
@@ -233,7 +391,11 @@ const app = (function () {
             document.documentElement.style.setProperty('--color-primary-hover', color);
             CONFIG.themeColor = color;
         });
-        settingCustomFilename.addEventListener("input", (e) => CONFIG.customFilename = e.target.value.trim());
+        settingCustomFilename.addEventListener("input", (e) => {
+            CONFIG.customFilename = e.target.value.trim();
+            syncModeUI();
+            syncSettingsSummary();
+        });
     }
 
     async function scanFiles(entry, skippedList = []) {
@@ -299,7 +461,7 @@ const app = (function () {
 
         if (hasZip) {
             loadingOverlay.style.display = 'flex';
-            updateLoadingStatus("ZIP 解壓處理中...", "正在解壓並檢查壓縮檔內容，請稍候。");
+            updateLoadingStatus("正在解開壓縮檔...", "正在讀取 ZIP 裡面的檔案，請稍候。", null, false);
             await new Promise(resolve => setTimeout(resolve, 50));
         }
 
@@ -338,7 +500,7 @@ const app = (function () {
         if (batchSkipped.length > 0) {
             skippedImportEntries.push(...batchSkipped);
             renderImportWarnings();
-            showToast(`⚠️ 有 ${batchSkipped.length} 個檔案或資料夾讀取／解壓失敗已略過，請檢視清單下方警告明細。`, "error");
+            showToast(`有 ${batchSkipped.length} 個檔案無法讀取已略過，請看清單下方的明細。`, "error");
         }
 
         if (hasZip) loadingOverlay.style.display = 'none';
@@ -434,25 +596,29 @@ const app = (function () {
             clearAllBtn.classList.remove("hidden");
             fileListTitle.classList.remove("hidden");
             const totalBytes = filesToProcess.reduce((acc, f) => acc + (f.size || 0), 0);
-            fileListTitle.textContent = `📦 待轉檔清單 (${filesToProcess.length} 檔・共 ${formatSize(totalBytes)})`;
+            fileListTitle.textContent = `已加入 ${filesToProcess.length} 個檔案（共 ${formatSize(totalBytes)}）`;
         } else {
             clearAllBtn.classList.add("hidden");
             fileListTitle.classList.add("hidden");
         }
 
         filesToProcess.forEach((file, index) => {
+            const ext = (file.name.split('.').pop() || '').toUpperCase();
+            const badgeClass = ext === 'CSV'
+                ? 'file-ext-csv'
+                : ((ext === 'XLSX' || ext === 'XLS') ? 'file-ext-excel' : 'file-ext-other');
             const item = document.createElement("div");
-            item.className = "file-item flex justify-between items-center p-3 mb-2 bg-gray-50 rounded-lg border border-gray-100 animate-fadeIn";
+            item.className = "file-item flex justify-between items-center gap-2";
             item.innerHTML = `
-                <div class="flex items-center gap-3 overflow-hidden">
-                    <span class="text-xl">📄</span>
+                <div class="flex items-center gap-2.5 overflow-hidden min-w-0">
+                    <span class="file-ext-badge ${badgeClass}">${escapeHtml(ext || 'FILE')}</span>
                     <div class="flex flex-col min-w-0">
-                        <span class="text-sm font-extrabold truncate text-slate-900">${escapeHtml(file.name)}</span>
-                        <span class="text-xs font-bold text-slate-600">${formatSize(file.size)}</span>
+                        <span class="text-sm font-bold truncate text-slate-900">${escapeHtml(file.name)}</span>
+                        <span class="text-xs font-semibold text-slate-500">${formatSize(file.size)}</span>
                     </div>
                 </div>
-                <button class="remove-btn text-gray-400 hover:text-danger transition-colors p-1" onclick="app.removeFile(${index})" title="移除檔案">
-                    <svg class="w-5 h-5 fill-current" viewBox="0 0 448 512"><path d="M135.2 17.7C135.2 12.1 139.7 7.6 145.3 7.6l157.4 0c5.6 0 10.1 4.5 10.1 10.1l0 7.5L448 25.2c13.3 0 24 10.7 24 24s-10.7 24-24 24l-31 0 0 384c0 35.3-28.7 64-64 64L95.2 512c-35.3 0-64-28.7-64-64l0-384L0 73.2c-13.3 0-24-10.7-24-24s10.7-24 24-24l112.8 0 0-7.5zM23.2 121.2L56.7 121.2 56.7 448c0 8.8 7.2 16 16 16l304 0c8.8 0 16-7.2 16-16l0-326.8 33.5 0c8.8 0 16-7.2 16-16s-7.2-16-16-16l-33.5 0 0-7.5c0-14.1-11.4-25.5-25.5-25.5L145.3 71.9c-14.1 0-25.5 11.4-25.5 25.5l0 7.5-33.5 0c-8.8 0-16 7.2-16 16s7.2 16 16 16z"/></svg>
+                <button type="button" class="remove-btn" onclick="app.removeFile(${index})" title="移除檔案" aria-label="移除 ${escapeHtml(file.name)}">
+                    <svg class="w-4 h-4 fill-current" viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7C135.2 12.1 139.7 7.6 145.3 7.6l157.4 0c5.6 0 10.1 4.5 10.1 10.1l0 7.5L448 25.2c13.3 0 24 10.7 24 24s-10.7 24-24 24l-31 0 0 384c0 35.3-28.7 64-64 64L95.2 512c-35.3 0-64-28.7-64-64l0-384L0 73.2c-13.3 0-24-10.7-24-24s10.7-24 24-24l112.8 0 0-7.5zM23.2 121.2L56.7 121.2 56.7 448c0 8.8 7.2 16 16 16l304 0c8.8 0 16-7.2 16-16l0-326.8 33.5 0c8.8 0 16-7.2 16-16s-7.2-16-16-16l-33.5 0 0-7.5c0-14.1-11.4-25.5-25.5-25.5L145.3 71.9c-14.1 0-25.5 11.4-25.5 25.5l0 7.5-33.5 0c-8.8 0-16 7.2-16 16s7.2 16 16 16z"/></svg>
                 </button>
             `;
             fileListEl.appendChild(item);
@@ -475,8 +641,16 @@ const app = (function () {
 
     function updateConvertBtn() {
         const count = filesToProcess.length;
-        convertBtn.disabled = count === 0;
-        convertBtn.textContent = count > 0 ? `立即轉檔 (${count} 個檔案)` : "立即轉檔";
+        convertBtn.disabled = count === 0 || isConverting;
+        if (count === 0) {
+            convertBtn.textContent = "請先放入檔案";
+            return;
+        }
+        const mode = getSelectedMode();
+        const modeLabel = mode === "merged_sheets"
+            ? "合併成 1 份"
+            : (mode === "merged_single_sheet" ? "全部接成同一張表" : "各自存成 Excel");
+        convertBtn.textContent = `開始轉檔（${modeLabel}，共 ${count} 檔）`;
     }
 
     // --- Web Worker Blob ---
@@ -835,18 +1009,21 @@ const app = (function () {
         }
         let u8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
         self.postMessage({ type: 'download', filename: filename, data: u8 });
+        return filename;
     }
 
     async function processIndividual(files, config) {
         const errors = [];
+        const outputs = [];
         let succeeded = 0;
+        let rowCount = 0;
         for (let i = 0; i < files.length; i++) {
             self.postMessage({
                 type: 'progress',
                 current: i + 1,
                 total: files.length,
                 filename: files[i].name,
-                stage: '個別轉檔'
+                stage: '各自轉檔'
             });
             try {
                 const file = files[i];
@@ -858,6 +1035,7 @@ const app = (function () {
                         XLSX.utils.book_append_sheet(wb, {}, sheet.name);
                         continue;
                     }
+                    rowCount += Math.max(0, cleanedRows.length - 1);
                     const headers = cleanedRows[0];
                     const typeName = getHeaderFingerprint(headers);
                 
@@ -878,12 +1056,13 @@ const app = (function () {
                 
                 let u8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
                 self.postMessage({ type: 'download', filename: outName, data: u8 });
+                outputs.push(outName);
                 succeeded++;
             } catch (err) {
                 errors.push("產出檔案 " + files[i].name + " 時發生錯誤: " + err.message);
             }
         }
-        return { errors: errors, total: files.length, succeeded: succeeded };
+        return { errors: errors, total: files.length, succeeded: succeeded, rowCount: rowCount, outputs: outputs };
     }
 
     async function processMergedSheets(files, config) {
@@ -897,6 +1076,7 @@ const app = (function () {
         const expandErrorCount = errors.length;
         const totalUnits = files.length + expandErrorCount;
         let succeeded = 0;
+        let rowCount = 0;
         
         const bankCodes = {
             "004": "台銀", "005": "土銀", "006": "合庫", "007": "一銀", "008": "華南",
@@ -921,7 +1101,7 @@ const app = (function () {
                 current: i + 1,
                 total: files.length,
                 filename: files[i].name,
-                stage: '智慧歸戶・預掃描'
+                stage: '整理中'
             });
             try {
                 const file = files[i];
@@ -963,10 +1143,11 @@ const app = (function () {
                 current: i + 1,
                 total: allFileData.length,
                 filename: allFileData[i].file.name,
-                stage: '智慧歸戶・建立分頁'
+                stage: '建立分頁'
             });
             try {
                 const { cleanedRows, file } = allFileData[i];
+                rowCount += Math.max(0, cleanedRows.length - 1);
                 if (isAccountOpenerData(cleanedRows)) {
                     const aligned = alignAccountOpenerRows(cleanedRows, file.name);
                     if (accountOpenerRows.length === 0) {
@@ -1061,8 +1242,8 @@ const app = (function () {
             sheetNames.unshift(lastSheet);
             wb.SheetNames = sheetNames;
         }
-        saveMergedFile(wb, config);
-        return { errors: errors, total: totalUnits, succeeded: succeeded };
+        const savedName = saveMergedFile(wb, config);
+        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: rowCount, outputs: [savedName] };
     }
 
     async function processMergedSingleSheet(files, config) {
@@ -1081,7 +1262,7 @@ const app = (function () {
                 current: i + 1,
                 total: files.length,
                 filename: files[i].name,
-                stage: '資料整合'
+                stage: '合併中'
             });
             try {
                 const file = files[i];
@@ -1117,19 +1298,20 @@ const app = (function () {
             }
         }
 
+        const outputs = [];
         if (combinedRows.length > 0) {
             const ws = XLSX.utils.aoa_to_sheet(combinedRows);
             applyExcelCellFormatting(ws, config);
             XLSX.utils.book_append_sheet(wb, ws, "合併彙總");
-            saveMergedFile(wb, config);
+            outputs.push(saveMergedFile(wb, config));
         }
-        return { errors: errors, total: totalUnits, succeeded: succeeded };
+        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: Math.max(0, combinedRows.length - 1), outputs: outputs };
     }
 
     self.onmessage = async function(e) {
         const { files, mode, config } = e.data;
         try {
-            let result = { errors: [], total: files.length, succeeded: 0 };
+            let result = { errors: [], total: files.length, succeeded: 0, rowCount: 0, outputs: [] };
             if (mode === "individual") {
                 result = await processIndividual(files, config);
             } else if (mode === "merged_sheets") {
@@ -1143,7 +1325,9 @@ const app = (function () {
                 type: 'done',
                 errors: result.errors,
                 total: result.total,
-                succeeded: result.succeeded
+                succeeded: result.succeeded,
+                rowCount: result.rowCount || 0,
+                outputs: result.outputs || []
             });
         } catch (err) {
             self.postMessage({ type: 'error', error: err.message });
@@ -1176,9 +1360,12 @@ const app = (function () {
                     URL.revokeObjectURL(url);
                 } else if (e.data.type === 'progress') {
                     const stage = e.data.stage ? `${e.data.stage}：` : '';
+                    const pct = e.data.total > 0 ? Math.round((e.data.current / e.data.total) * 100) : 0;
                     updateLoadingStatus(
-                        `轉換處理中（第 ${e.data.current} / ${e.data.total} 檔）`,
-                        `${stage}${e.data.filename || '處理中...'}`
+                        `正在轉檔（第 ${e.data.current} / ${e.data.total} 檔）`,
+                        `${stage}${e.data.filename || '處理中...'}`,
+                        pct,
+                        true
                     );
                 } else if (e.data.type === 'done') {
                     const errors = Array.isArray(e.data.errors) ? e.data.errors : [];
@@ -1187,17 +1374,19 @@ const app = (function () {
                     const succeeded = typeof e.data.succeeded === 'number'
                         ? e.data.succeeded
                         : Math.max(0, total - failed);
+                    const rowCount = typeof e.data.rowCount === 'number' ? e.data.rowCount : 0;
+                    const outputs = Array.isArray(e.data.outputs) ? e.data.outputs : [];
                     if (failed > 0) {
                         renderConvertFailureReport(total, succeeded, errors);
-                        showToast(`轉換完成：成功 ${succeeded} 檔，失敗 ${failed} 檔（完整清單已顯示於畫面下方）`, "error");
+                        showToast(`轉檔完成：成功 ${succeeded} 檔，失敗 ${failed} 檔（明細顯示在下方）`, "error");
                     } else {
-                        clearConvertReport();
-                        showToast(`轉換完成！共成功處理 ${succeeded} 檔。`, "success");
+                        renderConvertSuccessReport(total, succeeded, rowCount, outputs);
+                        showToast(`轉檔完成！共處理 ${succeeded} 個檔案。`, "success");
                     }
                     finishConvert();
                 } else if (e.data.type === 'error') {
                     renderConvertFailureReport(lastConvertTotal, 0, [e.data.error || '未知錯誤']);
-                    showToast("發生錯誤：" + e.data.error, "error");
+                    showToast("轉檔發生錯誤：" + e.data.error, "error");
                     finishConvert();
                 }
             };
@@ -1211,23 +1400,36 @@ const app = (function () {
         return workerInstance;
     }
 
+    function cancelConvert() {
+        if (!isConverting) return;
+        if (workerInstance) {
+            workerInstance.terminate();
+            workerInstance = null;
+        }
+        finishConvert();
+        showToast("已取消轉檔", "info");
+    }
+
     function finishConvert() {
-        convertBtn.disabled = false;
+        isConverting = false;
         updateConvertBtn();
         loadingOverlay.style.display = 'none';
-        updateLoadingStatus("轉換處理中...", "正在進行金融資料解析與格式對齊，請稍候。");
+        updateLoadingStatus("正在轉檔中...", "正在讀取與整理檔案，請稍候。", 0, false);
     }
 
     async function handleConvert() {
-        if (filesToProcess.length === 0) return;
+        if (filesToProcess.length === 0 || isConverting) return;
 
-        const mode = document.querySelector('input[name="export-mode"]:checked').value;
+        const mode = getSelectedMode();
         lastConvertTotal = filesToProcess.length;
+        isConverting = true;
         clearConvertReport();
-        convertBtn.disabled = true;
+        updateConvertBtn();
         updateLoadingStatus(
-            `轉換處理中（第 0 / ${filesToProcess.length} 檔）`,
-            `準備解析共 ${filesToProcess.length} 個檔案，請稍候。`
+            `正在轉檔（第 0 / ${filesToProcess.length} 檔）`,
+            `準備處理共 ${filesToProcess.length} 個檔案，請稍候。`,
+            5,
+            true
         );
         loadingOverlay.style.display = 'flex';
         
@@ -1240,7 +1442,7 @@ const app = (function () {
             });
         } catch (err) {
             console.error(err);
-            showToast("啟動轉換引擎失敗：" + err.message, "error");
+            showToast("無法啟動轉檔功能：" + err.message, "error");
             finishConvert();
         }
     }
