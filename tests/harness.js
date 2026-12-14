@@ -36,6 +36,9 @@ function createWorker() {
     if (html.includes('src="js/libs/xlsx.worker-source.js"')) {
         vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/libs/xlsx.worker-source.js'), 'utf8'), page);
     }
+    if (html.includes('src="js/bank-rules.js"')) {
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/bank-rules.js'), 'utf8'), page);
+    }
     const app = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
     const parts = app.match(/new Blob\((\[[^\n]+\]), \{ type: 'application\/javascript' \}\)/);
     if (!parts) throw new Error('找不到正式 Blob Worker 組合');

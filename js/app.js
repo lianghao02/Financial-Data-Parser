@@ -3,8 +3,10 @@ const app = (function () {
     let dropZone, fileInput, fileListEl, convertBtn, loadingOverlay;
     let loadingTitleEl, loadingDetailEl, loadingProgressBar, loadingProgressText, cancelConvertBtn;
     let importWarningPanel, convertReportPanel;
-    let settingCellType, settingStripCurrency, settingSheetPrefix, settingThemeColor, themeColorLabel, settingCustomFilename;
+    let settingCellType, settingStripCurrency, settingAutoPad, settingSheetPrefix, settingThemeColor, themeColorLabel, settingCustomFilename;
     let sheetPrefixGroup, filenamePreviewEl, cellTypeHintEl, settingsSummaryTextEl;
+    let openBankLookupBtn, closeBankLookupBtn, bankLookupModal, bankLookupInput, bankLookupTabs, bankLookupList, bankLookupCount;
+    let bankLookupCategory = 'overview';
     let dropzonePrimaryText, dropzoneCompactText;
     let clearAllBtn, fileListTitle;
     let filesToProcess = [];
@@ -16,6 +18,7 @@ const app = (function () {
     const CONFIG = {
         cellType: 'text',
         stripCurrency: true,
+        autoPadAccount: false,
         sheetPrefix: '',
         themeColor: '#1E3A8A',
         customFilename: ''
@@ -92,6 +95,7 @@ const app = (function () {
 
         settingCellType = document.getElementById("setting-cell-type");
         settingStripCurrency = document.getElementById("setting-strip-currency");
+        settingAutoPad = document.getElementById("setting-auto-pad");
         settingSheetPrefix = document.getElementById("setting-sheet-prefix");
         settingThemeColor = document.getElementById("setting-theme-color");
         themeColorLabel = document.getElementById("theme-color-label");
@@ -101,8 +105,17 @@ const app = (function () {
         cellTypeHintEl = document.getElementById("cell-type-hint");
         settingsSummaryTextEl = document.getElementById("settings-summary-text");
 
+        openBankLookupBtn = document.getElementById("open-bank-lookup-btn");
+        closeBankLookupBtn = document.getElementById("close-bank-lookup-btn");
+        bankLookupModal = document.getElementById("bank-lookup-modal");
+        bankLookupInput = document.getElementById("bank-lookup-input");
+        bankLookupTabs = document.getElementById("bank-lookup-tabs");
+        bankLookupList = document.getElementById("bank-lookup-list");
+        bankLookupCount = document.getElementById("bank-lookup-count");
+
         setupEventListeners();
         setupSettingsListeners();
+        setupBankLookupModal();
         syncModeUI();
         syncSettingsSummary();
         updateConvertBtn();
@@ -176,6 +189,7 @@ const app = (function () {
                 : (CONFIG.cellType === 'number' ? '金額轉可計算數字' : '系統自動判斷格式');
             const currencyText = CONFIG.stripCurrency ? '自動清理金額符號' : '保留原金額符號';
             const extras = [];
+            if (CONFIG.autoPadAccount) extras.push('自動補齊帳號開頭 0');
             if (CONFIG.customFilename) extras.push('自訂檔名');
             if (CONFIG.sheetPrefix && getSelectedMode() === 'merged_sheets') extras.push('自訂分頁開頭');
             const isDefault = CONFIG.cellType === 'text' && CONFIG.stripCurrency && extras.length === 0;
@@ -326,7 +340,34 @@ const app = (function () {
         }
     }
 
-    function renderConvertSuccessReport(total, succeeded, rowCount, outputs) {
+    function renderAccountAuditHtml(accountAudit) {
+        if (!accountAudit) return '';
+        let html = '';
+        if (accountAudit.paddedCount > 0) {
+            html += `<div class="account-padded-note">✓ 已依銀行規定自動補齊 ${accountAudit.paddedCount} 筆缺碼帳號開頭的 0。</div>`;
+        }
+        if (accountAudit.anomalyCount > 0 && Array.isArray(accountAudit.anomalies) && accountAudit.anomalies.length > 0) {
+            const listHtml = accountAudit.anomalies.map((item) =>
+                `<li><strong>${escapeHtml(item.file)}</strong> 第 ${item.rowNum} 列（${escapeHtml(item.bankName)}）：<code>${escapeHtml(item.account)}</code> 目前為 ${item.actualLen} 碼，規定應為 ${escapeHtml(item.expectedText)}</li>`
+            ).join('');
+            const extraNote = accountAudit.anomalyCount > accountAudit.anomalies.length
+                ? `<li>…其餘還有 ${accountAudit.anomalyCount - accountAudit.anomalies.length} 筆未展開</li>`
+                : '';
+            const padHint = CONFIG.autoPadAccount
+                ? '（上述為多種碼數銀行或超過規定長度，未自動修改）'
+                : '（原始資料未更動；若確認是開頭 0 被吃掉，可於「更多設定」開啟自動補 0）';
+            html += `
+                <details class="account-audit-details">
+                    <summary>⚠️ 發現 ${accountAudit.anomalyCount} 筆帳號位數與該銀行規定不同（點此查看明細）</summary>
+                    <div class="text-[0.72rem] mt-1 font-semibold opacity-90">${padHint}</div>
+                    <ul>${listHtml}${extraNote}</ul>
+                </details>
+            `;
+        }
+        return html;
+    }
+
+    function renderConvertSuccessReport(total, succeeded, rowCount, outputs, accountAudit) {
         if (!convertReportPanel) return;
         const rowsText = typeof rowCount === 'number' && rowCount > 0
             ? `（共整理約 ${rowCount.toLocaleString('zh-TW')} 筆資料）`
@@ -337,6 +378,7 @@ const app = (function () {
             const more = outputs.length > 3 ? ` 等共 ${outputs.length} 個 Excel 檔` : '';
             filesSummary = `<div class="text-xs mt-1 font-semibold opacity-90">已下載：${shown}${more}</div>`;
         }
+        const auditHtml = renderAccountAuditHtml(accountAudit);
         convertReportPanel.classList.remove("alert-panel-error", "hidden");
         convertReportPanel.classList.add("alert-panel-success");
         convertReportPanel.innerHTML = `
@@ -345,12 +387,13 @@ const app = (function () {
                 <button type="button" id="close-convert-report-btn" class="alert-panel-close">關閉</button>
             </div>
             ${filesSummary}
+            ${auditHtml}
         `;
         const closeBtn = document.getElementById("close-convert-report-btn");
         if (closeBtn) closeBtn.addEventListener("click", clearConvertReport);
     }
 
-    function renderConvertFailureReport(total, succeeded, errors) {
+    function renderConvertFailureReport(total, succeeded, errors, accountAudit) {
         if (!convertReportPanel) return;
         if (!errors || errors.length === 0) {
             clearConvertReport();
@@ -358,6 +401,7 @@ const app = (function () {
         }
         const failed = errors.length;
         const listHtml = errors.map((msg) => `<li>${escapeHtml(msg)}</li>`).join("");
+        const auditHtml = renderAccountAuditHtml(accountAudit);
         convertReportPanel.classList.remove("alert-panel-success", "hidden");
         convertReportPanel.classList.add("alert-panel-error");
         convertReportPanel.innerHTML = `
@@ -366,6 +410,7 @@ const app = (function () {
                 <button type="button" id="close-convert-report-btn" class="alert-panel-close">關閉</button>
             </div>
             <ul class="alert-panel-list">${listHtml}</ul>
+            ${auditHtml}
         `;
         const closeBtn = document.getElementById("close-convert-report-btn");
         if (closeBtn) closeBtn.addEventListener("click", clearConvertReport);
@@ -380,6 +425,12 @@ const app = (function () {
             CONFIG.stripCurrency = e.target.checked;
             syncSettingsSummary();
         });
+        if (settingAutoPad) {
+            settingAutoPad.addEventListener("change", (e) => {
+                CONFIG.autoPadAccount = e.target.checked;
+                syncSettingsSummary();
+            });
+        }
         settingSheetPrefix.addEventListener("input", (e) => {
             CONFIG.sheetPrefix = e.target.value.trim();
             syncSettingsSummary();
@@ -395,6 +446,194 @@ const app = (function () {
             CONFIG.customFilename = e.target.value.trim();
             syncModeUI();
             syncSettingsSummary();
+        });
+    }
+
+    function renderInstitutionRowHtml(inst) {
+        const code7Badge = inst.code7 ? `<span class="bank-code7-chip" title="完整 7 碼機構代碼">${escapeHtml(inst.code7)}</span>` : '';
+        const regionText = inst.region ? `<span class="text-xs font-semibold text-slate-500">${escapeHtml(inst.region)}</span>` : '';
+        const noteHtml = inst.note ? `<div class="bank-note-text">${escapeHtml(inst.note)}</div>` : '';
+        return `
+            <div class="bank-lookup-row">
+                <div class="bank-lookup-row-top">
+                    <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span class="bank-code-chip">${escapeHtml(inst.code3)}</span>
+                        ${code7Badge}
+                        <span class="text-sm font-extrabold text-slate-900">${escapeHtml(inst.name)}</span>
+                        ${regionText}
+                    </div>
+                    <span class="bank-len-badge">${escapeHtml(inst.lengthText)}</span>
+                </div>
+                ${noteHtml}
+            </div>
+        `;
+    }
+
+    function renderGroupPrincipleCardsHtml(groupRules) {
+        if (!groupRules) return '';
+        const farmers = groupRules.farmers;
+        const coops = groupRules.coops;
+        const coopChips = (coops.exceptions || []).map((ex) =>
+            `<span class="rule-exception-chip"><code>${escapeHtml(ex.code3)}</code> ${escapeHtml(ex.shortName || ex.name)}・${escapeHtml(ex.lengthText)}</span>`
+        ).join('');
+        return `
+            <div class="rule-summary-card">
+                <div class="bank-lookup-row-top">
+                    <span class="text-sm font-black text-slate-900">${escapeHtml(farmers.title)}</span>
+                    <span class="bank-len-badge">${escapeHtml(farmers.defaultLength)}</span>
+                </div>
+                <div class="text-xs font-semibold text-slate-700 mt-1">${escapeHtml(farmers.summary)}</div>
+                <div class="bank-note-text mt-0.5">${escapeHtml(farmers.tip)}</div>
+            </div>
+            <div class="rule-summary-card">
+                <div class="bank-lookup-row-top">
+                    <span class="text-sm font-black text-slate-900">${escapeHtml(coops.title)}</span>
+                    <span class="bank-len-badge">${escapeHtml(coops.defaultLength)}</span>
+                </div>
+                <div class="text-xs font-semibold text-slate-700 mt-1">${escapeHtml(coops.summary)}</div>
+                <div class="flex flex-wrap gap-1.5 mt-2">${coopChips}</div>
+            </div>
+        `;
+    }
+
+    function renderBankLookupList() {
+        if (!bankLookupList) return;
+        const data = (typeof window !== 'undefined' && window.BANK_RULES_DATA) ? window.BANK_RULES_DATA : null;
+        if (!data || !Array.isArray(data.institutions)) {
+            bankLookupList.innerHTML = `<div class="text-xs font-bold text-slate-500 p-4 text-center">尚未載入銀行規則資料。</div>`;
+            return;
+        }
+        const keyword = bankLookupInput ? bankLookupInput.value.trim().toLowerCase() : '';
+
+        // 有輸入關鍵字時：跨全台 372 家直接即時精準搜尋
+        if (keyword) {
+            const matched = data.institutions.filter((inst) => (
+                inst.code3.includes(keyword) ||
+                (inst.code7 && inst.code7.includes(keyword)) ||
+                inst.name.toLowerCase().includes(keyword) ||
+                inst.shortName.toLowerCase().includes(keyword) ||
+                (inst.region && inst.region.toLowerCase().includes(keyword)) ||
+                inst.category.toLowerCase().includes(keyword)
+            ));
+            if (bankLookupCount) bankLookupCount.textContent = `搜尋符合 ${matched.length} 家`;
+            if (matched.length === 0) {
+                bankLookupList.innerHTML = `<div class="text-sm font-bold text-slate-500 py-8 text-center">找不到符合「${escapeHtml(keyword)}」的金融機構。</div>`;
+                return;
+            }
+            const limit = 80;
+            const rowsHtml = matched.slice(0, limit).map(renderInstitutionRowHtml).join('');
+            const moreHtml = matched.length > limit
+                ? `<div class="text-xs font-bold text-slate-500 text-center py-2">僅顯示前 ${limit} 筆，請輸入更精確的名稱或代碼。</div>`
+                : '';
+            bankLookupList.innerHTML = rowsHtml + moreHtml;
+            return;
+        }
+
+        // 1. 重點總覽：農漁會原則 + 信合社原則與 4 家例外 + 38 家銀行精簡雙欄表
+        if (bankLookupCategory === 'overview') {
+            const banks = data.institutions
+                .filter((x) => x.category === '銀行')
+                .slice()
+                .sort((a, b) => a.code3.localeCompare(b.code3));
+            if (bankLookupCount) bankLookupCount.textContent = '2 大原則（含 4 家信合社例外）＋ 38 家銀行';
+            const banksHtml = banks.map(renderInstitutionRowHtml).join('');
+            bankLookupList.innerHTML = `
+                ${renderGroupPrincipleCardsHtml(data.groupRules)}
+                <div class="bank-section-heading">
+                    <span>銀行（38 家，含郵局與純網銀）</span>
+                    <span class="text-[0.72rem] font-semibold text-slate-500">依 3 碼代號排序</span>
+                </div>
+                <div class="bank-compact-grid">${banksHtml}</div>
+            `;
+            return;
+        }
+
+        // 2. 只看例外與特殊
+        if (bankLookupCategory === 'exceptions') {
+            const coopsEx = (data.groupRules && data.groupRules.coops && data.groupRules.coops.exceptions) || [];
+            const bankSpecials = (data.groupRules && data.groupRules.bankSpecials) || [];
+            if (bankLookupCount) bankLookupCount.textContent = `信合社例外 ${coopsEx.length} 家・銀行特殊規則 ${bankSpecials.length} 家`;
+            const coopRows = coopsEx.map(renderInstitutionRowHtml).join('');
+            const bankRows = bankSpecials.map(renderInstitutionRowHtml).join('');
+            bankLookupList.innerHTML = `
+                <div class="rule-summary-card">
+                    <div class="text-xs font-bold text-slate-700">農漁會（311 家）全數統一 14 碼（不足前面補 0），沒有例外碼數。</div>
+                </div>
+                <div class="bank-section-heading">
+                    <span>信用合作社例外（非 14 碼，僅 4 家）</span>
+                </div>
+                <div class="bank-compact-grid">${coopRows}</div>
+                <div class="bank-section-heading">
+                    <span>銀行特殊規則（雙碼數／彈性碼數／定存 16 碼）</span>
+                </div>
+                <div class="bank-compact-grid">${bankRows}</div>
+            `;
+            return;
+        }
+
+        // 3. 查個別農漁會代號
+        const farmers = data.institutions.filter((x) => x.category === '農漁會');
+        if (bankLookupCount) bankLookupCount.textContent = `共 ${farmers.length} 家（全數統一 14 碼）`;
+        const limit = 100;
+        const rowsHtml = farmers.slice(0, limit).map(renderInstitutionRowHtml).join('');
+        const moreHtml = farmers.length > limit
+            ? `<div class="text-xs font-bold text-slate-500 text-center py-2">共 ${farmers.length} 家農漁會，請直接於上方搜尋框輸入縣市、名稱或 3 碼代號快速定位。</div>`
+            : '';
+        bankLookupList.innerHTML = `
+            <div class="rule-summary-card">
+                <div class="text-xs font-bold text-slate-700">全部農漁會統一為 <strong>14 碼</strong>（不足前面補 0）；以下僅供查詢各會 3 碼／7 碼代號，投單勿填 600。</div>
+            </div>
+            <div class="bank-compact-grid">${rowsHtml}</div>
+            ${moreHtml}
+        `;
+    }
+
+    function openBankLookupModal() {
+        if (!bankLookupModal) return;
+        bankLookupModal.classList.remove("hidden");
+        renderBankLookupList();
+        if (bankLookupInput && typeof bankLookupInput.focus === 'function') {
+            bankLookupInput.focus();
+        }
+    }
+
+    function closeBankLookupModal() {
+        if (!bankLookupModal) return;
+        bankLookupModal.classList.add("hidden");
+        if (openBankLookupBtn && typeof openBankLookupBtn.focus === 'function') {
+            openBankLookupBtn.focus();
+        }
+    }
+
+    function setupBankLookupModal() {
+        if (openBankLookupBtn) {
+            openBankLookupBtn.addEventListener("click", openBankLookupModal);
+        }
+        if (closeBankLookupBtn) {
+            closeBankLookupBtn.addEventListener("click", closeBankLookupModal);
+        }
+        if (bankLookupModal) {
+            bankLookupModal.addEventListener("click", (e) => {
+                if (e.target === bankLookupModal) closeBankLookupModal();
+            });
+        }
+        if (bankLookupInput) {
+            bankLookupInput.addEventListener("input", renderBankLookupList);
+        }
+        if (bankLookupTabs && typeof bankLookupTabs.querySelectorAll === 'function') {
+            const tabButtons = bankLookupTabs.querySelectorAll('.lookup-tab');
+            tabButtons.forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    bankLookupCategory = btn.getAttribute("data-category") || 'all';
+                    tabButtons.forEach((other) => other.classList.toggle("is-active", other === btn));
+                    renderBankLookupList();
+                });
+            });
+        }
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && bankLookupModal && bankLookupModal.classList && !bankLookupModal.classList.contains("hidden")) {
+                closeBankLookupModal();
+            }
         });
     }
 
@@ -759,6 +998,197 @@ const app = (function () {
         return matchCount >= 4;
     }
 
+    function getBankRules() {
+        return (typeof self !== 'undefined' && self.BANK_RULES_DATA) ? self.BANK_RULES_DATA : { byCode3: {}, byCode7: {} };
+    }
+
+    function lookupBankByCode(rawCode) {
+        const digits = String(rawCode || '').trim().replace(/[^0-9]/g, '');
+        if (!digits) return null;
+        const rules = getBankRules();
+        if (digits.length >= 7 && rules.byCode7 && rules.byCode7[digits.substring(0, 7)]) {
+            return rules.byCode7[digits.substring(0, 7)];
+        }
+        if (digits.length >= 3 && rules.byCode3 && rules.byCode3[digits.substring(0, 3)]) {
+            return rules.byCode3[digits.substring(0, 3)];
+        }
+        return null;
+    }
+
+    function resolveBankFromFilename(filename) {
+        const name = String(filename || '');
+        const fn = name.toLowerCase();
+        const rules = getBankRules();
+        const byCode3 = rules.byCode3 || {};
+        const byCode7 = rules.byCode7 || {};
+
+        if (fn.includes("psact") || fn.includes("pstrn") || name.includes("郵局") || name.includes("中華郵政")) {
+            return byCode3["700"] || { code3: "700", name: "中華郵政", shortName: "郵局", lengths: [14], altLengths: [], padTarget: 14, lengthText: "14碼" };
+        }
+
+        // 先檢查檔名是否含完整 7 碼（南區農漁會）
+        const m7 = name.match(/(?:^|[^0-9])(\\d{7})(?=[^0-9]|$)/g) || [];
+        for (let i = 0; i < m7.length; i++) {
+            const c7 = m7[i].replace(/[^0-9]/g, '');
+            if (byCode7[c7]) return byCode7[c7];
+        }
+
+        // 檢查檔名中的 3 碼金融機構代號（避開「114年」「115年」等民國年誤判）
+        const codeRegex = /(?:^|[^0-9])(\\d{3})(?=[^0-9]|$)/g;
+        let match;
+        while ((match = codeRegex.exec(name)) !== null) {
+            const c3 = match[1];
+            const afterChar = name.charAt(match.index + match[0].length);
+            if (afterChar === '年') continue;
+            if (byCode3[c3]) {
+                // 民國 100~130 年常與 101~130 機構代號重疊，非標準分隔格式（如 reply / _代碼_ / -代碼-）時避免誤猜
+                const num3 = parseInt(c3, 10);
+                if (num3 >= 100 && num3 <= 130 && !fn.includes('reply') && !name.includes('_' + c3 + '_') && !name.includes('-' + c3 + '-') && !name.includes('_' + c3 + '.')) {
+                    continue;
+                }
+                return byCode3[c3];
+            }
+        }
+
+        // 依機構全名或簡稱關鍵字比對（包含常見別名）
+        const aliasMap = [
+            ["中國信託", "822"], ["中信", "822"], ["國泰世華", "013"], ["國泰", "013"],
+            ["玉山", "808"], ["台新", "812"], ["聯邦", "803"], ["臺灣企銀", "050"], ["台灣企銀", "050"], ["台企", "050"],
+            ["第一銀行", "007"], ["一銀", "007"], ["華南", "008"], ["華銀", "008"],
+            ["彰化銀行", "009"], ["彰銀", "009"], ["彰化", "009"], ["合作金庫", "006"], ["合庫", "006"],
+            ["台北富邦", "012"], ["富邦", "012"], ["臺灣銀行", "004"], ["台灣銀行", "004"], ["台銀", "004"],
+            ["土地銀行", "005"], ["土銀", "005"], ["永豐", "807"], ["兆豐", "017"],
+            ["上海銀行", "011"], ["渣打", "052"], ["星展", "810"], ["王道", "048"],
+            ["將來銀行", "823"], ["連線銀行", "824"], ["linebank", "824"], ["樂天銀行", "826"],
+            ["凱基", "809"], ["元大", "806"], ["遠東", "805"], ["安泰", "816"],
+            ["新光", "103"], ["陽信", "108"], ["板信", "118"], ["瑞興", "101"],
+            ["華泰", "102"], ["三信商銀", "147"], ["台中商銀", "053"], ["京城", "054"],
+            ["匯豐", "081"], ["高雄銀行", "016"], ["農業金庫", "018"], ["花旗", "021"]
+        ];
+        for (let i = 0; i < aliasMap.length; i++) {
+            const kw = aliasMap[i][0];
+            const code = aliasMap[i][1];
+            if (name.includes(kw) || fn.includes(kw)) {
+                if (byCode3[code]) return byCode3[code];
+            }
+        }
+
+        // 比對全部 372 家機構名稱（長名稱優先）
+        const entries = Object.values(byCode3);
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (!entry.shared && entry.name && entry.name.length >= 3 && name.includes(entry.name)) {
+                return entry;
+            }
+        }
+        const entries7 = Object.values(byCode7);
+        for (let i = 0; i < entries7.length; i++) {
+            const entry = entries7[i];
+            if (entry.name && name.includes(entry.name)) return entry;
+        }
+        return null;
+    }
+
+    function resolveBankForRow(headers, row, filename) {
+        if (Array.isArray(headers) && Array.isArray(row)) {
+            const codeColIdx = headers.findIndex(h => typeof h === 'string' && (
+                h.includes('總分支機構代碼') ||
+                h.includes('開戶行庫分行簡稱代碼') ||
+                h.includes('金融機構代號') ||
+                h.includes('金融機構代碼') ||
+                h.includes('銀行代碼')
+            ));
+            if (codeColIdx !== -1 && row[codeColIdx]) {
+                const found = lookupBankByCode(row[codeColIdx]);
+                if (found) return found;
+            }
+        }
+        return resolveBankFromFilename(filename);
+    }
+
+    function isOwnAccountHeader(header) {
+        if (typeof header !== 'string') return false;
+        if (!header.includes('帳號')) return false;
+        if (/(對方|對造|轉入|轉出|他行|虛擬|收款|付款|受款)/.test(header)) return false;
+        return true;
+    }
+
+    function isValidAccountLength(len, bankInfo) {
+        if (!bankInfo) return true;
+        if (bankInfo.legacy) return true;
+        if (typeof bankInfo.maxLength === 'number' && bankInfo.maxLength > 0) {
+            return len >= 1 && len <= bankInfo.maxLength;
+        }
+        const allowed = (bankInfo.lengths || []).concat(bankInfo.altLengths || []);
+        if (allowed.length === 0) return true;
+        return allowed.includes(len);
+    }
+
+    function createAccountAudit() {
+        return {
+            anomalyCount: 0,
+            anomalies: [],
+            paddedCount: 0
+        };
+    }
+
+    function inspectAndProcessAccounts(cleanedRows, filename, config, audit) {
+        if (!Array.isArray(cleanedRows) || cleanedRows.length < 2 || !audit) return cleanedRows;
+        const headers = cleanedRows[0];
+        if (!Array.isArray(headers)) return cleanedRows;
+        const accCols = [];
+        for (let c = 0; c < headers.length; c++) {
+            if (isOwnAccountHeader(headers[c])) accCols.push(c);
+        }
+        if (accCols.length === 0) return cleanedRows;
+
+        const autoPad = Boolean(config && config.autoPadAccount);
+        for (let r = 1; r < cleanedRows.length; r++) {
+            const row = cleanedRows[r];
+            if (!Array.isArray(row)) continue;
+            const bankInfo = resolveBankForRow(headers, row, filename);
+            if (!bankInfo || bankInfo.legacy) continue;
+
+            for (let k = 0; k < accCols.length; k++) {
+                const colIdx = accCols[k];
+                const rawVal = row[colIdx];
+                if (rawVal === undefined || rawVal === null) continue;
+                const trimmed = String(rawVal).trim();
+                if (!trimmed) continue;
+                // 僅檢核純數字或含連字號的帳號，避免誤報外幣英文帳號或遮蔽星號
+                if (!/^[0-9-]+$/.test(trimmed)) continue;
+                const digitsOnly = trimmed.replace(/-/g, '');
+                const len = digitsOnly.length;
+                if (len === 0) continue;
+
+                if (isValidAccountLength(len, bankInfo)) continue;
+
+                // 若開啟自動補 0、原值純數字無連字號、機構有明確補 0 目標且長度合理（至少 6 碼）
+                if (autoPad && /^[0-9]+$/.test(trimmed) && typeof bankInfo.padTarget === 'number' && len >= 6 && len < bankInfo.padTarget) {
+                    row[colIdx] = trimmed.padStart(bankInfo.padTarget, '0');
+                    audit.paddedCount++;
+                    continue;
+                }
+
+                audit.anomalyCount++;
+                if (audit.anomalies.length < 100) {
+                    const expectedLabel = (bankInfo.altLengths && bankInfo.altLengths.length > 0)
+                        ? (bankInfo.lengthText + '（定存 ' + bankInfo.altLengths.join('/') + ' 碼）')
+                        : (bankInfo.lengthText || '規定碼數');
+                    audit.anomalies.push({
+                        file: filename,
+                        rowNum: r + 1,
+                        bankName: bankInfo.name || bankInfo.shortName || bankInfo.code3,
+                        account: trimmed,
+                        actualLen: len,
+                        expectedText: expectedLabel
+                    });
+                }
+            }
+        }
+        return cleanedRows;
+    }
+
     function alignAccountOpenerRows(cleanedRows, filename) {
         if (!cleanedRows || cleanedRows.length === 0) return { headers: [], rows: [] };
         const headers = cleanedRows[0];
@@ -779,50 +1209,11 @@ const app = (function () {
             openDate: getIdx('開戶日'), infoDate: getIdx('資料提供日'), branchCode: getIdx('開戶行總分支機構代碼')
         };
         
-        let bankName = "未知機構";
-        const fn = filename.toLowerCase();
-        if (fn.includes("reply") && fn.includes("050")) bankName = "臺灣企銀";
-        else if (fn.includes("reply") && fn.includes("013")) bankName = "國泰世華";
-        else if (fn.includes("reply") && fn.includes("812")) bankName = "台新銀行";
-        else if (fn.includes("reply") && fn.includes("822")) bankName = "中國信託";
-        else if (fn.includes("reply") && fn.includes("007")) bankName = "第一銀行";
-        else if (fn.includes("reply") && fn.includes("807")) bankName = "永豐銀行";
-        else if (fn.includes("reply") && fn.includes("021")) bankName = "花旗銀行";
-        else if (fn.includes("reply") && fn.includes("009")) bankName = "彰化銀行";
-        else if (fn.includes("reply") && fn.includes("008")) bankName = "華南銀行";
-        else if (fn.includes("reply") && fn.includes("004")) bankName = "臺灣銀行";
-        else if (fn.includes("reply") && fn.includes("005")) bankName = "土地銀行";
-        else if (fn.includes("reply") && fn.includes("006")) bankName = "合作金庫";
-        else if (fn.includes("reply") && fn.includes("012")) bankName = "台北富邦";
-        else if (fn.includes("reply") && fn.includes("808")) bankName = "玉山銀行";
-        else if (fn.includes("reply") && fn.includes("803")) bankName = "聯邦銀行";
-        else if (fn.includes("psact")) bankName = "中華郵政";
-        else if (fn.includes("pstrn")) bankName = "中華郵政";
-        else {
-            const match = filename.match(/_(004|005|006|007|008|009|011|012|013|017|021|050|053|054|081|102|103|700|803|805|806|807|808|809|812|822)_/);
-            if (match) {
-                const bankCodes = {
-                    "004": "臺灣銀行", "005": "土地銀行", "006": "合作金庫", "007": "第一銀行", "008": "華南銀行",
-                    "009": "彰化銀行", "012": "台北富邦", "013": "國泰世華", "017": "兆豐銀行", "021": "花旗銀行",
-                    "050": "臺灣企銀", "053": "台中銀行", "054": "京城銀行", "081": "匯豐銀行", "700": "中華郵政",
-                    "803": "聯邦銀行", "807": "永豐銀行", "808": "玉山銀行", "812": "台新銀行", "822": "中國信託"
-                };
-                bankName = bankCodes[match[1]] || "銀行_" + match[1];
-            } else {
-                const knownBanks = ["臺灣銀行", "台銀", "土地銀行", "土銀", "合作金庫", "合庫", "第一銀行", "一銀", "華南銀行", "華銀", 
-                                     "彰化銀行", "彰銀", "台北富邦", "富邦", "國泰世華", "國泰", "兆豐", "花旗", "臺灣企銀", "台企", 
-                                     "中華郵政", "郵局", "聯邦", "永豐", "玉山", "台新", "中國信託", "中信"];
-                for (const kb of knownBanks) {
-                    if (filename.includes(kb)) {
-                        bankName = kb;
-                        break;
-                    }
-                }
-                if (bankName === "未知機構") {
-                    const cleanedName = filename.replace(/\\.(csv|xlsx|xls|zip)/i, "").replace(/reply-/i, "").split("_")[0];
-                    bankName = cleanedName || "未知機構";
-                }
-            }
+        const fileBankInfo = resolveBankFromFilename(filename);
+        let fallbackBankName = fileBankInfo ? fileBankInfo.name : "未知機構";
+        if (fallbackBankName === "未知機構") {
+            const cleanedName = String(filename || '').replace(/\\.(csv|xlsx|xls|zip)/i, "").replace(/reply-/i, "").split("_")[0];
+            fallbackBankName = cleanedName || "未知機構";
         }
         
         const alignedData = data.map(row => {
@@ -841,7 +1232,8 @@ const app = (function () {
             newRow[11] = idx.openDate !== -1 ? String(row[idx.openDate] || '').trim() : '';
             newRow[12] = idx.infoDate !== -1 ? String(row[idx.infoDate] || '').trim() : '';
             newRow[13] = idx.branchCode !== -1 ? String(row[idx.branchCode] || '').trim() : '';
-            newRow[14] = bankName;
+            const rowBankInfo = lookupBankByCode(newRow[13] || newRow[1]);
+            newRow[14] = rowBankInfo ? rowBankInfo.name : fallbackBankName;
             return newRow;
         });
         
@@ -859,23 +1251,8 @@ const app = (function () {
     }
 
     function getShortBankName(filename) {
-        const fn = filename.toLowerCase();
-        if (fn.includes("psact") || fn.includes("pstrn") || fn.includes("郵局")) return "郵局";
-        if (fn.includes("822") || fn.includes("中信") || fn.includes("中國信託")) return "中信";
-        if (fn.includes("013") || fn.includes("國泰")) return "國泰";
-        if (fn.includes("808") || fn.includes("玉山")) return "玉山";
-        if (fn.includes("812") || fn.includes("台新")) return "台新";
-        if (fn.includes("803") || fn.includes("聯邦")) return "聯邦";
-        if (fn.includes("050") || fn.includes("台企") || fn.includes("臺灣企銀")) return "台企";
-        if (fn.includes("007") || fn.includes("一銀") || fn.includes("第一銀行")) return "一銀";
-        if (fn.includes("008") || fn.includes("華銀") || fn.includes("華南")) return "華南";
-        if (fn.includes("009") || fn.includes("彰銀") || fn.includes("彰化")) return "彰化";
-        if (fn.includes("006") || fn.includes("合庫") || fn.includes("合作金庫")) return "合庫";
-        if (fn.includes("012") || fn.includes("富邦") || fn.includes("台北富邦")) return "富邦";
-        if (fn.includes("004") || fn.includes("台銀") || fn.includes("臺灣銀行")) return "台銀";
-        if (fn.includes("005") || fn.includes("土銀") || fn.includes("土地銀行")) return "土銀";
-        if (fn.includes("807") || fn.includes("永豐")) return "永豐";
-        return "";
+        const info = resolveBankFromFilename(filename);
+        return info ? (info.shortName || info.name || "") : "";
     }
 
     function generateAccountOpenerDashboard(allRows) {
@@ -1015,6 +1392,7 @@ const app = (function () {
     async function processIndividual(files, config) {
         const errors = [];
         const outputs = [];
+        const accountAudit = createAccountAudit();
         let succeeded = 0;
         let rowCount = 0;
         for (let i = 0; i < files.length; i++) {
@@ -1035,6 +1413,8 @@ const app = (function () {
                         XLSX.utils.book_append_sheet(wb, {}, sheet.name);
                         continue;
                     }
+                    const auditName = sheets.length > 1 ? (file.name + ' [' + sheet.name + ']') : file.name;
+                    inspectAndProcessAccounts(cleanedRows, auditName, config, accountAudit);
                     rowCount += Math.max(0, cleanedRows.length - 1);
                     const headers = cleanedRows[0];
                     const typeName = getHeaderFingerprint(headers);
@@ -1062,7 +1442,7 @@ const app = (function () {
                 errors.push("產出檔案 " + files[i].name + " 時發生錯誤: " + err.message);
             }
         }
-        return { errors: errors, total: files.length, succeeded: succeeded, rowCount: rowCount, outputs: outputs };
+        return { errors: errors, total: files.length, succeeded: succeeded, rowCount: rowCount, outputs: outputs, accountAudit: accountAudit };
     }
 
     async function processMergedSheets(files, config) {
@@ -1072,27 +1452,16 @@ const app = (function () {
         const accountToNameMap = new Map();
         const allFileData = [];
         const errors = [];
+        const accountAudit = createAccountAudit();
         files = await expandWorksheets(files, errors);
         const expandErrorCount = errors.length;
         const totalUnits = files.length + expandErrorCount;
         let succeeded = 0;
         let rowCount = 0;
-        
-        const bankCodes = {
-            "004": "台銀", "005": "土銀", "006": "合庫", "007": "一銀", "008": "華南",
-            "009": "彰銀", "011": "上海", "012": "富邦", "013": "國泰", "017": "兆豐",
-            "021": "花旗", "039": "澳盛", "048": "王道", "050": "台企", "052": "渣打",
-            "053": "台中", "054": "京城", "081": "匯豐", "102": "華泰", "103": "新光",
-            "108": "陽信", "118": "板信", "147": "三信", "700": "郵局", "803": "聯邦",
-            "805": "遠東", "806": "元大", "807": "永豐", "808": "玉山", "809": "凱基",
-            "812": "台新", "815": "日盛", "816": "安泰", "822": "中信"
-        };
 
         function bankForRow(headers, row, file) {
-            const branchIdx = headers.findIndex(h => typeof h === 'string' &&
-                (h.includes('總分支機構代碼') || h.includes('開戶行庫分行簡稱代碼')));
-            const code = branchIdx === -1 ? '' : String(row[branchIdx] || '').trim().substring(0, 3);
-            return bankCodes[code] || getShortBankName(file.name);
+            const info = resolveBankForRow(headers, row, file.name);
+            return info ? (info.shortName || info.name || '') : '';
         }
 
         for (let i = 0; i < files.length; i++) {
@@ -1107,6 +1476,7 @@ const app = (function () {
                 const file = files[i];
                 const rows = await parseData(file);
                 const cleanedRows = cleanData(rows, config);
+                inspectAndProcessAccounts(cleanedRows, file.name, config, accountAudit);
                 allFileData.push({ cleanedRows, file });
 
                 if (cleanedRows.length > 1) {
@@ -1243,7 +1613,7 @@ const app = (function () {
             wb.SheetNames = sheetNames;
         }
         const savedName = saveMergedFile(wb, config);
-        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: rowCount, outputs: [savedName] };
+        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: rowCount, outputs: [savedName], accountAudit: accountAudit };
     }
 
     async function processMergedSingleSheet(files, config) {
@@ -1251,6 +1621,7 @@ const app = (function () {
         let combinedRows = [];
         let firstFileHeader = [];
         const errors = [];
+        const accountAudit = createAccountAudit();
         files = await expandWorksheets(files, errors);
         const expandErrorCount = errors.length;
         const totalUnits = files.length + expandErrorCount;
@@ -1286,10 +1657,16 @@ const app = (function () {
                         }
                     }
                 }
-                // 已略過重複標題列時，補回標題交給清理函式辨識金額欄，再移除；否則第二個檔案之後的金額不會被清除。
-                const cleanedRows = headerSkipped
-                    ? cleanData([firstFileHeader].concat(dataRows), config).slice(1)
-                    : cleanData(dataRows, config);
+                // 已略過重複標題列時，補回標題交給清理與帳號檢核函式，再移除；否則第二個檔案之後不會被辨識。
+                let cleanedRows;
+                if (headerSkipped) {
+                    const withHeader = cleanData([firstFileHeader].concat(dataRows), config);
+                    inspectAndProcessAccounts(withHeader, file.name, config, accountAudit);
+                    cleanedRows = withHeader.slice(1);
+                } else {
+                    cleanedRows = cleanData(dataRows, config);
+                    inspectAndProcessAccounts(cleanedRows, file.name, config, accountAudit);
+                }
                 combinedRows = combinedRows.concat(cleanedRows);
                 succeeded++;
             } catch (err) {
@@ -1305,13 +1682,13 @@ const app = (function () {
             XLSX.utils.book_append_sheet(wb, ws, "合併彙總");
             outputs.push(saveMergedFile(wb, config));
         }
-        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: Math.max(0, combinedRows.length - 1), outputs: outputs };
+        return { errors: errors, total: totalUnits, succeeded: succeeded, rowCount: Math.max(0, combinedRows.length - 1), outputs: outputs, accountAudit: accountAudit };
     }
 
     self.onmessage = async function(e) {
         const { files, mode, config } = e.data;
         try {
-            let result = { errors: [], total: files.length, succeeded: 0, rowCount: 0, outputs: [] };
+            let result = { errors: [], total: files.length, succeeded: 0, rowCount: 0, outputs: [], accountAudit: createAccountAudit() };
             if (mode === "individual") {
                 result = await processIndividual(files, config);
             } else if (mode === "merged_sheets") {
@@ -1327,7 +1704,8 @@ const app = (function () {
                 total: result.total,
                 succeeded: result.succeeded,
                 rowCount: result.rowCount || 0,
-                outputs: result.outputs || []
+                outputs: result.outputs || [],
+                accountAudit: result.accountAudit || createAccountAudit()
             });
         } catch (err) {
             self.postMessage({ type: 'error', error: err.message });
@@ -1341,8 +1719,8 @@ const app = (function () {
             if (typeof window.XLSX_WORKER_SOURCE !== 'string') {
                 throw new Error('本機 XLSX 元件未載入，請確認離線包完整後再試。');
             }
-            // 將內附套件直接放入 Blob，避免 file:// 與子目錄網址的載入限制。
-            const blob = new Blob([window.XLSX_WORKER_SOURCE, '\n', workerCode], { type: 'application/javascript' });
+            // 將內附套件與銀行規則資料直接放入 Blob，避免 file:// 與子目錄網址的載入限制。
+            const blob = new Blob([window.XLSX_WORKER_SOURCE, '\n', window.BANK_RULES_WORKER_SOURCE || '', '\n', workerCode], { type: 'application/javascript' });
             const workerUrl = URL.createObjectURL(blob);
             workerInstance = new Worker(workerUrl);
             URL.revokeObjectURL(workerUrl);
@@ -1376,11 +1754,12 @@ const app = (function () {
                         : Math.max(0, total - failed);
                     const rowCount = typeof e.data.rowCount === 'number' ? e.data.rowCount : 0;
                     const outputs = Array.isArray(e.data.outputs) ? e.data.outputs : [];
+                    const accountAudit = e.data.accountAudit || null;
                     if (failed > 0) {
-                        renderConvertFailureReport(total, succeeded, errors);
+                        renderConvertFailureReport(total, succeeded, errors, accountAudit);
                         showToast(`轉檔完成：成功 ${succeeded} 檔，失敗 ${failed} 檔（明細顯示在下方）`, "error");
                     } else {
-                        renderConvertSuccessReport(total, succeeded, rowCount, outputs);
+                        renderConvertSuccessReport(total, succeeded, rowCount, outputs, accountAudit);
                         showToast(`轉檔完成！共處理 ${succeeded} 個檔案。`, "success");
                     }
                     finishConvert();

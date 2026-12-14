@@ -257,3 +257,46 @@ test('同銀行同帳號戶名衝突時，無戶名的交易不採最後一人',
     const wb = readDownload(w, out.find(m => m.type === 'download'));
     assert.ok(wb.SheetNames.includes('未知_台銀3456_交易明細'));
 });
+
+test('全台 372 家機構辨識：支援純網銀、農漁會與信合社，且不將民國年誤判為機構代號', () => {
+    const { context } = createWorker();
+    assert.equal(context.getShortBankName('reply_824_trn.csv'), '連線');
+    assert.equal(context.getShortBankName('reply_501_trn.csv'), '蘇澳漁會');
+    assert.equal(context.getShortBankName('6200086_明細.csv'), '九如農會');
+    assert.equal(context.getShortBankName('reply_115_trn.csv'), '基隆二信');
+    assert.equal(context.getShortBankName('114年12月報表.csv'), '');
+});
+
+test('帳號位數異常檢核：預設不更動原始帳號，排除對方帳號且容許彰銀定存 16 碼', async () => {
+    const w = createWorker();
+    const out = await runConvert(w, [
+        fakeFile('reply_004_trn.csv', '戶名,帳號,對方帳號,餘額\n王小明,1234567890,99999,100\n'),
+        fakeFile('reply_009_trn.csv', '戶名,帳號,餘額\n林小華,0012345678901234,200\n')
+    ], 'individual', TEXT_CFG);
+    const wb004 = readDownload(w, out.find(m => m.type === 'download' && m.filename === 'reply_004_trn.xlsx'));
+    assert.equal(cell(wb004, 'B2').v, '1234567890', '預設不應竄改原始帳號');
+    const done = out.at(-1);
+    assert.equal(done.accountAudit.paddedCount, 0);
+    assert.equal(done.accountAudit.anomalyCount, 1);
+    assert.equal(done.accountAudit.anomalies[0].actualLen, 10);
+    assert.equal(done.accountAudit.anomalies[0].expectedText, '12碼');
+});
+
+test('開啟自動補 0：單一碼數與南區農漁會正確補齊，多種碼數銀行（新光）不亂補', async () => {
+    const w = createWorker();
+    const padCfg = { ...TEXT_CFG, autoPadAccount: true };
+    const out = await runConvert(w, [
+        fakeFile('reply_004_trn.csv', '戶名,帳號,餘額\n甲,1234567890,100\n'),
+        fakeFile('6200086_trn.csv', '戶名,帳號,餘額\n乙,12345678901,200\n'),
+        fakeFile('reply_103_trn.csv', '戶名,帳號,餘額\n丙,12345678901,300\n')
+    ], 'individual', padCfg);
+    const wb004 = readDownload(w, out.find(m => m.type === 'download' && m.filename === 'reply_004_trn.xlsx'));
+    const wbSouth = readDownload(w, out.find(m => m.type === 'download' && m.filename === '6200086_trn.xlsx'));
+    const wb103 = readDownload(w, out.find(m => m.type === 'download' && m.filename === 'reply_103_trn.xlsx'));
+    assert.equal(cell(wb004, 'B2').v, '001234567890');
+    assert.equal(cell(wbSouth, 'B2').v, '00012345678901');
+    assert.equal(cell(wb103, 'B2').v, '12345678901', '多種碼數銀行不應自動猜測補 0');
+    const done = out.at(-1);
+    assert.equal(done.accountAudit.paddedCount, 2);
+    assert.equal(done.accountAudit.anomalyCount, 1);
+});

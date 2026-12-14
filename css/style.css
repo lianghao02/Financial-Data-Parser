@@ -539,6 +539,244 @@ input[type="checkbox"]:focus-visible + .toggle-track {
     word-break: break-word;
 }
 
+/* 轉檔結果中的帳號位數提醒折疊區塊 */
+.account-audit-details {
+    margin-top: 0.55rem;
+    padding: 0.55rem 0.7rem;
+    background: #FFFBEB;
+    color: #78350F;
+    border: 1.5px solid #D97706;
+    border-radius: 9px;
+}
+.account-audit-details summary {
+    cursor: pointer;
+    font-weight: 800;
+    font-size: 0.8rem;
+    user-select: none;
+}
+.account-audit-details ul {
+    margin: 0.45rem 0 0 0;
+    padding-left: 1.15rem;
+    max-height: 150px;
+    overflow-y: auto;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+.account-audit-details li {
+    margin-bottom: 0.2rem;
+    word-break: break-all;
+}
+.account-padded-note {
+    margin-top: 0.35rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #065F46;
+}
+
+/* 標題列「查銀行碼數」按鈕 */
+.bank-lookup-trigger {
+    background: var(--game-surface);
+    color: var(--text);
+    border: 1.5px solid var(--game-border-color);
+    box-shadow: 0 2px 0 var(--game-border-color);
+    cursor: pointer;
+    transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.bank-lookup-trigger:hover {
+    background: var(--game-gold-bg);
+    transform: translateY(-1px);
+    box-shadow: 0 3px 0 var(--game-border-color);
+}
+.bank-lookup-trigger:active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 var(--game-border-color);
+}
+.bank-lookup-trigger:focus-visible {
+    outline: none;
+    box-shadow: 0 2px 0 var(--game-border-color), 0 0 0 3px var(--game-gold);
+}
+
+/* 查銀行碼數彈窗 */
+.bank-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.48);
+    backdrop-filter: blur(3px);
+    z-index: 9500;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 1rem;
+}
+.bank-modal-backdrop.hidden {
+    display: none;
+}
+.bank-modal-card {
+    background: var(--game-surface-warm);
+    border: var(--game-outline);
+    border-radius: 16px;
+    box-shadow: var(--game-shadow-card);
+    width: min(680px, 95vw);
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+    padding: 1.15rem 1.25rem;
+}
+.bank-modal-close {
+    background: var(--game-surface);
+    color: var(--text);
+    border: 1.5px solid var(--game-border-color);
+    border-radius: 8px;
+    box-shadow: 0 2px 0 var(--game-border-color);
+    padding: 0.3rem 0.75rem;
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.bank-modal-close:hover {
+    background: #F1F5F9;
+}
+.bank-modal-close:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--game-gold);
+}
+.lookup-tab {
+    background: var(--game-surface);
+    color: var(--text-muted);
+    border: 1.5px solid var(--game-border-soft);
+    border-radius: 9999px;
+    padding: 0.22rem 0.7rem;
+    font-size: 0.74rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.lookup-tab:hover {
+    border-color: var(--game-border-color);
+    color: var(--text);
+}
+.lookup-tab.is-active {
+    background: var(--game-gold);
+    color: var(--text);
+    border-color: var(--game-border-color);
+    box-shadow: 0 2px 0 var(--game-border-color);
+}
+.lookup-tab:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--game-gold);
+}
+.bank-lookup-list {
+    overflow-y: auto;
+    flex: 1;
+    min-height: 220px;
+    max-height: 52vh;
+    padding-right: 0.2rem;
+}
+.bank-lookup-row {
+    background: var(--game-surface);
+    border: 1.5px solid var(--game-border-soft);
+    border-radius: 10px;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+.bank-lookup-row-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+.bank-code-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.48rem;
+    border-radius: 6px;
+    background: var(--game-surface-dark);
+    color: #FFFFFF;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+.bank-code7-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.42rem;
+    border-radius: 6px;
+    background: #F1F5F9;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+.bank-len-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.55rem;
+    border-radius: 9999px;
+    background: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #93C5FD;
+    font-size: 0.74rem;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+.bank-note-text {
+    font-size: 0.72rem;
+    color: #64748B;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+/* 原則＋例外重點整理卡片與雙欄精簡清單 */
+.rule-summary-card {
+    background: #FFFDF5;
+    border: 1.5px solid var(--game-border-color);
+    border-radius: 11px;
+    padding: 0.65rem 0.85rem;
+    margin-bottom: 0.55rem;
+    box-shadow: 0 2px 0 rgba(30, 41, 59, 0.14);
+}
+.rule-exception-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 8px;
+    background: #FEF3C7;
+    color: #78350F;
+    border: 1px solid #D97706;
+    font-size: 0.74rem;
+    font-weight: 800;
+}
+.bank-section-heading {
+    font-size: 0.78rem;
+    font-weight: 900;
+    color: var(--text);
+    margin: 0.75rem 0 0.45rem 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.bank-compact-grid {
+    display: grid;
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+    gap: 0.4rem;
+}
+@media (min-width: 560px) {
+    .bank-compact-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.bank-compact-grid .bank-lookup-row {
+    margin-bottom: 0;
+    padding: 0.48rem 0.65rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
